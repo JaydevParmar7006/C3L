@@ -82,3 +82,47 @@ export function getLearningMaterialsByModule(
     normalizedModuleId,
   )
 }
+
+/**
+ * Retrieve a specific learning material within its course and module.
+ *
+ * Returns null when no matching material exists.
+ * API callers must perform authorization before calling this helper.
+ */
+export function getLearningMaterialById(
+  courseId: string,
+  moduleId: string,
+  materialId: string,
+  database: Database = getContentDatabase(),
+): LearningMaterial | null {
+  if (
+    typeof courseId !== 'string' || !courseId.trim() ||
+    typeof moduleId !== 'string' || !moduleId.trim() ||
+    typeof materialId !== 'string' || !materialId.trim()
+  ) {
+    return null
+  }
+
+  const normalizedCourseId = courseId.trim()
+  const normalizedModuleId = moduleId.trim()
+  const normalizedMaterialId = materialId.trim()
+
+  const parentModule = getModulesFromDatabase(
+    database,
+    normalizedCourseId,
+  ).find((module) => module.id === normalizedModuleId)
+
+  if (!parentModule) {
+    return null
+  }
+
+  const materials = getMaterialsFromDatabase(
+    database,
+    normalizedCourseId,
+    normalizedModuleId,
+  )
+
+  return materials.find(
+    (material) => material.id === normalizedMaterialId,
+  ) ?? null
+}

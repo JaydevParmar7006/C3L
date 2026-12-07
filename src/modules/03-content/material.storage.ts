@@ -1,6 +1,7 @@
 
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, open, realpath } from 'node:fs/promises'
+import { join, dirname } from 'node:path'
+import { constants } from 'node:fs'
 
 // Store uploaded files in a local folder.
 // This location can be configured for testing or deployment.
@@ -26,5 +27,63 @@ export async function saveLearningMaterial(file: File, directory = uploadDirecto
   return {
     storedFilename,
     filePath,
+  }
+}
+
+/**
+ * Read a stored learning material from the trusted upload directory.
+ *
+ * Only server-generated UUID filenames are accepted.
+ * The directory argument must come from trusted server configuration.
+ * Returns null when the file cannot be safely read.
+ */
+export async function readStoredLearningMaterial(
+  storedFilename: string,
+  directory = uploadDirectory,
+): Promise<Uint8Array | null> {
+  const uuidPattern =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+  if (
+    typeof storedFilename !== 'string' ||
+    storedFilename.length !== 36 ||
+    !uuidPattern.test(storedFilename)
+  ) {
+    return null
+  }
+
+  try {
+    const trustedDirectory = await realpath(directory)
+    const filePath = join(trustedDirectory, storedFilename)
+
+    const resolvedPath = await realpath(filePath)
+
+    if (
+      dirname(resolvedPath) !== trustedDirectory ||
+      resolvedPath !== filePath
+    ) {
+      return null
+    }
+
+    const handle = await open(
+      filePath,
+      constants.O_RDONLY |
+        constants.O_NOFOLLOW |
+        constants.O_NONBLOCK,
+    )
+
+    try {
+      const stats = await handle.stat()
+
+      if (!stats.isFile()) {
+        return null
+      }
+
+      return new Uint8Array(await handle.readFile())
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return null
   }
 }
