@@ -1,3 +1,4 @@
+import { testPdf } from './material.pdf.test-fixture'
 import { expect, test } from 'bun:test'
 import { cp, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -262,7 +263,7 @@ test('dedicated launcher uses real local sessions and courses with explicit assi
     expect((await call(`${studied}/units`, learner)).status).toBe(200)
 
     const form = new FormData()
-    form.set('file', new File(['%PDF-1.4'], 'lesson.pdf', { type: 'application/pdf' }))
+    form.set('file', new File([testPdf()], 'lesson.pdf', { type: 'application/pdf' }))
     const upload = await call(`${resources}/materials`, manager, {
       method: 'POST',
       body: form,

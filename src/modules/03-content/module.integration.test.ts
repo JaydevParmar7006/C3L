@@ -1,3 +1,4 @@
+import { testPdf } from './material.pdf.test-fixture'
 import { expect, test } from 'bun:test'
 import { createApp } from '../../app'
 import type { LearningModule } from './module.model'
@@ -156,17 +157,17 @@ test('isolated trusted composition permits upload, publication and visibility', 
       expect(await response.json()).toMatchObject({ module: body })
     }
     const form = new FormData()
-    form.append('file', new File(['%PDF-test'], 'lecture.pdf', { type: 'application/pdf' }))
+    form.append('file', new File([testPdf()], 'lecture.pdf', { type: 'application/pdf' }))
     const uploaded = await app.handle(new Request(`${base}/${module.id}/materials`, { method: 'POST', body: form }))
     expect(uploaded.status).toBe(201)
     expect(await uploaded.json()).toMatchObject({ material: { courseId, moduleId: module.id, filename: 'lecture.pdf' } })
-    expect(await readdir(directory)).toHaveLength(1)
+    expect(await readdir(directory)).toEqual([])
     const invalid = new FormData()
     invalid.append('file', new File(['bad'], 'bad.exe', { type: 'application/octet-stream' }))
     const rejected = await app.handle(new Request(`${base}/${module.id}/materials`, { method: 'POST', body: invalid }))
     expect(rejected.status).toBe(400)
     expect(await rejected.json()).toEqual({ error: 'Unsupported file type' })
-    expect(await readdir(directory)).toHaveLength(1)
+    expect(await readdir(directory)).toEqual([])
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

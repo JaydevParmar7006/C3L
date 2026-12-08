@@ -1,5 +1,8 @@
+import { openContentDatabase } from './content.database'
+import { createPdfReader } from './material.pdf'
+import { testPdf } from './material.pdf.test-fixture'
 import { expect, test } from 'bun:test'
-import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp } from '../../app'
@@ -299,7 +302,7 @@ test('loopback HTTP demo supports the instructor-to-student workflow in isolated
       }
 
       const form = new FormData()
-      form.append('file', new File(['%PDF-demo'], 'field-notes.pdf', { type: 'application/pdf' }))
+      form.append('file', new File([testPdf()], 'field-notes.pdf', { type: 'application/pdf' }))
       const upload = await request(`${modules}/${module.id}/materials`, {
         method: 'POST',
         body: form,
@@ -308,11 +311,11 @@ test('loopback HTTP demo supports the instructor-to-student workflow in isolated
       expect(await upload.json()).toMatchObject({
         material: { courseId, moduleId: module.id, filename: 'field-notes.pdf' },
       })
-      expect(await readdir(join(directory, 'demo-uploads'))).toHaveLength(1)
+      await expect(readdir(join(directory, 'demo-uploads'))).rejects.toMatchObject({ code: 'ENOENT' })
       const listedMaterials = await request(`${modulePath}/materials`)
       expect(listedMaterials.status).toBe(200)
       expect(await listedMaterials.json()).toMatchObject({
-        materials: [{ filename: 'field-notes.pdf', mimeType: 'application/pdf', size: 9 }],
+        materials: [{ filename: 'field-notes.pdf', mimeType: 'application/pdf', size: testPdf().length }],
       })
 
       const change = async (operation: string, body: object) => {
@@ -375,7 +378,7 @@ test('demo modules, access state, and uploaded files survive a process restart',
   await withTestData(async (directory) => {
     const course = coursePath(courseId)
     const modules = `${course}/modules`
-    const contents = '%PDF-persistence-test'
+    const contents = testPdf()
     const saved = await withDemoProcess(directory, async (url) => {
       const cookie = await signIn(url, 'instructor')
       const request = client(url, cookie)
@@ -412,7 +415,7 @@ test('demo modules, access state, and uploaded files survive a process restart',
         body: form,
       })
       expect(uploaded.status).toBe(201)
-      const { material } = (await uploaded.json()) as { material: { storedFilename: string } }
+      const { material } = (await uploaded.json()) as { material: { id: string; storedFilename: string } }
       return {
         module: { ...module, published: true, visibility: 'visible' },
         unit,
@@ -448,9 +451,14 @@ test('demo modules, access state, and uploaded files survive a process restart',
       expect(studentMaterials.status).toBe(200)
       const { storedFilename, ...publicMaterial } = saved.material
       expect(await studentMaterials.json()).toEqual({ materials: [publicMaterial] })
-      expect(
-        await readFile(join(directory, 'demo-uploads', storedFilename), 'utf8'),
-      ).toBe(contents)
+      const database = openContentDatabase(join(directory, 'demo.sqlite'))
+      try {
+        expect(createPdfReader(database)(courseId, saved.module.id, saved.material.id)).toEqual(
+          new TextEncoder().encode(contents),
+        )
+      } finally {
+        database.close()
+      }
     })
   })
 })

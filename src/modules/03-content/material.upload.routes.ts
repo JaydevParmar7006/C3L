@@ -5,6 +5,7 @@ import type { Database } from 'bun:sqlite'
 import { getContentDatabase } from './module.service'
 import { getModulesFromDatabase } from './content.database'
 import { saveLearningMaterial } from './material.storage'
+import { hasPdfSignature, isSupportedPdf, savePdfMaterial } from './material.pdf'
 import { validateLearningMaterial } from './material.validation'
 import { saveLearningMaterialMetadata } from './material.service'
 import type { LearningMaterial } from './material.model'
@@ -97,29 +98,40 @@ export function createMaterialUploadRoutes(
       let savedFilePath: string | undefined
 
       try {
-        const savedFile = await saveLearningMaterial(
-          file,
-          options.uploadDirectory,
-        )
-
-        savedFilePath = savedFile.filePath
+        const isPdf = file.type === 'application/pdf'
+        const pdfBytes = isPdf ? new Uint8Array(await file.arrayBuffer()) : null
+        const signature = file.slice(0, 5)
+        const invalidPdf = pdfBytes
+          ? !isSupportedPdf(pdfBytes)
+          : /\.pdf$/i.test(file.name) ||
+            typeof signature === 'string' ||
+            hasPdfSignature(new Uint8Array(await signature.arrayBuffer()))
+        if (invalidPdf) {
+          set.status = 400
+          return { error: 'Invalid or mismatched PDF content' }
+        }
 
         const material: LearningMaterial = {
           id: crypto.randomUUID(),
           courseId,
           moduleId,
           filename: file.name,
-          storedFilename: savedFile.storedFilename,
+          // Retain the opaque legacy response field for BLOB-backed materials.
+          storedFilename: crypto.randomUUID(),
           size: file.size,
           mimeType: file.type,
           uploadedAt: new Date().toISOString(),
         }
 
-        // Persist metadata in the selected database.
-        const persistedMaterial = saveLearningMaterialMetadata(
-          material,
-          database,
-        )
+        if (!pdfBytes) {
+          const savedFile = await saveLearningMaterial(file, options.uploadDirectory)
+          savedFilePath = savedFile.filePath
+          material.storedFilename = savedFile.storedFilename
+        }
+
+        const persistedMaterial = pdfBytes
+          ? savePdfMaterial(database, material, pdfBytes)
+          : saveLearningMaterialMetadata(material, database)
 
         set.status = 201
         if (options.hideStorageFilename) {

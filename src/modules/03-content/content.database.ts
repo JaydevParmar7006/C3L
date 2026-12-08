@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 import type { LearningModule } from './module.model'
 import type { LearningUnit } from './unit.model'
 import type { LearningMaterial } from './material.model'
+import { MAX_MATERIAL_SIZE } from './material.validation'
 
 const defaultDatabasePath = join(
   import.meta.dir,
@@ -103,6 +104,18 @@ export function createContentTables(database: Database): void {
 
       FOREIGN KEY (course_id, module_id)
         REFERENCES learning_modules (course_id, id)
+    )
+  `)
+
+  // Keep binary data out of metadata queries and permit legacy rows without a BLOB.
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS learning_material_contents (
+      material_id TEXT NOT NULL PRIMARY KEY
+        REFERENCES learning_materials (id) ON DELETE CASCADE,
+      pdf_bytes BLOB NOT NULL CHECK (
+        typeof(pdf_bytes) = 'blob'
+        AND length(pdf_bytes) BETWEEN 1 AND ${MAX_MATERIAL_SIZE}
+      )
     )
   `)
 

@@ -1,9 +1,11 @@
+import { createPdfReader } from './material.pdf'
+import { testPdf } from './material.pdf.test-fixture'
 
-import { mkdtemp, readdir, rm, unlink } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, test } from 'bun:test'
-import { createLearningModule } from './module.service'
+import { createLearningModule, getContentDatabase } from './module.service'
 import { createMaterialUploadRoutes } from './material.upload.routes'
 import { MAX_MATERIAL_SIZE } from './material.validation'
 
@@ -86,7 +88,7 @@ describe('M03-FR-003: Learning-material uploads', () => {
 
     // Create a small sample PDF file for testing.
     const file = new File(
-      ['%PDF-1.4\nTest PDF content'],
+      [testPdf()],
       'lecture.pdf',
       { type: 'application/pdf' },
     )
@@ -120,32 +122,13 @@ describe('M03-FR-003: Learning-material uploads', () => {
     }
 
 
-        // Find the uploaded file inside Module 3.
-    const filePath = join(
-      testDirectory,
-      body.material.storedFilename,
+    expect(body.material).toMatchObject({ courseId, moduleId: module.id, filename: 'lecture.pdf' })
+    expect(body.material.id).toBeTruthy()
+    expect(body.material.storedFilename).toBeTruthy()
+    expect(createPdfReader(getContentDatabase())(courseId, module.id, body.material.id)).toEqual(
+      new TextEncoder().encode(testPdf()),
     )
-
-    // Always clean up the uploaded file.
-    try {
-      expect(body.material.id).toBeTruthy()
-      expect(body.material.courseId).toBe(courseId)
-      expect(body.material.moduleId).toBe(module.id)
-      expect(body.material.filename).toBe('lecture.pdf')
-
-      // Read the saved file.
-      const savedFile = Bun.file(filePath)
-
-      expect(await savedFile.exists()).toBe(true)
-      expect(await savedFile.text()).toBe(
-        '%PDF-1.4\nTest PDF content',
-      )
-    } finally {
-      // Delete the uploaded test file.
-      await unlink(filePath).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'ENOENT') throw error
-      })
-    }
+    expect(await readdir(testDirectory)).toEqual([])
   })
 
   test('rejects an unsupported file upload', async () => {
@@ -234,7 +217,7 @@ describe('M03-FR-003: Learning-material uploads', () => {
 
     // Create a sample PDF file.
     const file = new File(
-      ['%PDF-1.4\nTest PDF content'],
+      [testPdf()],
       'lecture.pdf',
       { type: 'application/pdf' },
     )
@@ -277,7 +260,7 @@ describe('M03-FR-003: Learning-material uploads', () => {
 
     // Create a sample PDF file.
     const file = new File(
-      ['%PDF-1.4\nTest PDF content'],
+      [testPdf()],
       'lecture.pdf',
       { type: 'application/pdf' },
     )

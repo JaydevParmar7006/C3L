@@ -1,3 +1,5 @@
+import { createPdfReader } from './material.pdf'
+import { testPdf } from './material.pdf.test-fixture'
 
 import { describe, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -292,7 +294,7 @@ describe('Instructor material listing API', () => {
         form.append(
           'file',
           new File(
-            ['%PDF-1.4\nDemo learning material'],
+            [testPdf()],
             'demo.pdf',
             { type: 'application/pdf' },
           ),
@@ -316,15 +318,9 @@ describe('Instructor material listing API', () => {
 
         uploadedMaterial = body.material
 
-        expect(
-          await Bun.file(
-            join(
-              directory,
-              'uploads',
-              uploadedMaterial.storedFilename,
-            ),
-          ).exists(),
-        ).toBe(true)
+        expect(createPdfReader(database)('demo-course', 'demo-module', uploadedMaterial.id)).toEqual(
+          new TextEncoder().encode(testPdf()),
+        )
       } finally {
         database.close()
       }

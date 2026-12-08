@@ -1,3 +1,5 @@
+import { createPdfReader } from './material.pdf'
+import { testPdf } from './material.pdf.test-fixture'
 
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -16,16 +18,13 @@ import type { LearningMaterial } from './material.model'
 function createUploadRequest(
   courseId: string,
   moduleId: string,
+  file = new File([testPdf()], 'lecture.pdf', { type: 'application/pdf' }),
 ): Request {
   const form = new FormData()
 
   form.append(
     'file',
-    new File(
-      ['%PDF-1.4\nTest PDF content'],
-      'lecture.pdf',
-      { type: 'application/pdf' },
-    ),
+    file,
   )
 
   return new Request(
@@ -80,11 +79,9 @@ describe('Learning material metadata integration', () => {
       expect(body.material.mimeType).toBe('application/pdf')
       expect(body.material.size).toBeGreaterThan(0)
 
-      expect(
-        await Bun.file(
-          join(directory, body.material.storedFilename),
-        ).exists(),
-      ).toBe(true)
+      expect(createPdfReader(getContentDatabase())(courseId, module.id, body.material.id)).toEqual(
+        new TextEncoder().encode(testPdf()),
+      )
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
@@ -213,7 +210,7 @@ describe('Learning material metadata integration', () => {
         getLearningMaterialsByModule(courseB, thirdModule.id),
       ).toEqual([])
 
-      expect(await readdir(directory)).toHaveLength(1)
+      expect(await readdir(directory)).toEqual([])
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
@@ -251,7 +248,7 @@ describe('Learning material metadata integration', () => {
       })
 
       const response = await router.handle(
-        createUploadRequest(courseId, module.id),
+        createUploadRequest(courseId, module.id, new File(['document fixture'], 'lecture.doc', { type: 'application/msword' })),
       )
 
       expect(response.status).toBe(500)
