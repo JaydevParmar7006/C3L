@@ -6,13 +6,19 @@ import { authorizeCourseAccess } from './content.policy'
 import type { StudentRouteDependencies } from './content.student.routes'
 import { MAX_MATERIAL_SIZE } from './material.validation'
 
-export interface StudentPdfViewDependencies extends StudentRouteDependencies {
-  database: Database
-  /** Receives the database-owned storage key. A future reader must return verified PDF bytes. */
-  readPdf(storedFilename: string): Promise<Uint8Array<ArrayBuffer> | null>
+export interface StudentPdfMaterialKey {
+  courseId: string
+  moduleId: string
+  materialId: string
 }
 
-function inlineDisposition(filename: string): string {
+export interface StudentPdfDependencies extends StudentRouteDependencies {
+  database: Database
+  /** Looks up verified, bounded bytes by the authorized material key. Null means unavailable. */
+  readPdf(key: StudentPdfMaterialKey): Promise<Uint8Array<ArrayBuffer> | null>
+}
+
+function pdfDisposition(filename: string, disposition: 'inline' | 'attachment'): string {
   // Keep a fixed ASCII fallback and encode the display name as an RFC 8187 parameter.
   const displayName = Array.from(filename.toWellFormed(), (character) =>
     character === '/' || character === '\\' || /\p{C}/u.test(character) ? '_' : character,
@@ -25,13 +31,13 @@ function inlineDisposition(filename: string): string {
     /['()*]/g,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   )
-  return `inline; filename="material.pdf"; filename*=UTF-8''${encoded}`
+  return `${disposition}; filename="material.pdf"; filename*=UTF-8''${encoded}`
 }
 
-/** Defines the PDF view contract for isolated tests. Application startup never mounts it. */
-export function createStudentPdfViewRoutes(dependencies: StudentPdfViewDependencies) {
+/** PDF actions are mounted only in isolated tests until an approved reader is available. */
+function createStudentPdfAction(dependencies: StudentPdfDependencies, action: 'view' | 'download') {
   return new Elysia().get(
-    '/api/courses/:courseId/student/modules/:moduleId/materials/:materialId/view',
+    `/api/courses/:courseId/student/modules/:moduleId/materials/:materialId/${action}`,
     async ({ request, params: { courseId, moduleId, materialId } }) => {
       let user: AuthenticatedUser | null
       try {
@@ -74,7 +80,11 @@ export function createStudentPdfViewRoutes(dependencies: StudentPdfViewDependenc
           return Response.json({ error: 'PDF not available.' }, { status: 404 })
         }
 
-        const pdf = await dependencies.readPdf(material.storedFilename)
+        const pdf = await dependencies.readPdf({
+          courseId: material.courseId,
+          moduleId: material.moduleId,
+          materialId: material.id,
+        })
         if (pdf === null) {
           return Response.json({ error: 'PDF not available.' }, { status: 404 })
         }
@@ -85,7 +95,10 @@ export function createStudentPdfViewRoutes(dependencies: StudentPdfViewDependenc
         return new Response(pdf, {
           headers: {
             'content-type': 'application/pdf',
-            'content-disposition': inlineDisposition(material.filename),
+            'content-disposition': pdfDisposition(
+              material.filename,
+              action === 'view' ? 'inline' : 'attachment',
+            ),
             'x-content-type-options': 'nosniff',
             'cache-control': 'private, no-store',
           },
@@ -95,4 +108,12 @@ export function createStudentPdfViewRoutes(dependencies: StudentPdfViewDependenc
       }
     },
   )
+}
+
+export function createStudentPdfViewRoutes(dependencies: StudentPdfDependencies) {
+  return createStudentPdfAction(dependencies, 'view')
+}
+
+export function createStudentPdfDownloadRoutes(dependencies: StudentPdfDependencies) {
+  return createStudentPdfAction(dependencies, 'download')
 }

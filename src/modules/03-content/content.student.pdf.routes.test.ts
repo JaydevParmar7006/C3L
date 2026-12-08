@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, describe, expect, mock, test } from 'bun:test'
 import type { Database } from 'bun:sqlite'
 import { Elysia } from 'elysia'
 import { type AuthenticatedUser, createIdentityAdapter } from './content.auth'
@@ -8,7 +8,11 @@ import {
   saveMaterialToDatabase,
   saveModuleToDatabase,
 } from './content.database'
-import { createStudentPdfViewRoutes } from './content.student.pdf.routes'
+import {
+  createStudentPdfDownloadRoutes,
+  createStudentPdfViewRoutes,
+  type StudentPdfMaterialKey,
+} from './content.student.pdf.routes'
 
 const origin = 'http://localhost:3000'
 const student: AuthenticatedUser = { id: 'student-fixture', role: 'student', active: true }
@@ -35,7 +39,9 @@ afterEach(() => {
   for (const database of databases.splice(0)) database.close()
 })
 
-function setup(options: TestOptions = {}) {
+const materialKey = { courseId: 'course-a', moduleId: 'module-a', materialId: 'material-a' }
+
+function setup(factory: typeof createStudentPdfViewRoutes, options: TestOptions = {}) {
   const database = openContentDatabase(':memory:')
   createContentTables(database)
   for (const [id, courseId] of [
@@ -75,11 +81,11 @@ function setup(options: TestOptions = {}) {
     },
   })
   let studyChecks = 0
-  const readPdf = mock(async (_storedFilename: string) => {
+  const readPdf = mock(async (_key: StudentPdfMaterialKey) => {
     if (options.outage === 'reader') throw new Error('Private reader failure')
     return options.missingBytes ? null : pdf
   })
-  const route = createStudentPdfViewRoutes({
+  const route = factory({
     database,
     identity:
       options.outage === 'identity'
@@ -117,26 +123,32 @@ function setup(options: TestOptions = {}) {
   return { app, readPdf }
 }
 
-function viewRequest({
-  course = 'course-a',
-  module = 'module-a',
-  material = 'material-a',
-  headers = session,
-  query = '',
-}: {
-  course?: string
-  module?: string
-  material?: string
-  headers?: Record<string, string>
-  query?: string
-} = {}) {
+function pdfRequest(
+  action: 'view' | 'download',
+  {
+    course = 'course-a',
+    module = 'module-a',
+    material = 'material-a',
+    headers = session,
+    query = '',
+  }: {
+    course?: string
+    module?: string
+    material?: string
+    headers?: Record<string, string>
+    query?: string
+  } = {},
+) {
   return new Request(
-    `${origin}/03-content/api/courses/${course}/student/modules/${module}/materials/${material}/view${query}`,
+    `${origin}/03-content/api/courses/${course}/student/modules/${module}/materials/${material}/${action}${query}`,
     { headers },
   )
 }
 
-describe('Student PDF view contract', () => {
+describe.each([
+  ['view', createStudentPdfViewRoutes, 'inline'],
+  ['download', createStudentPdfDownloadRoutes, 'attachment'],
+] as const)('Student PDF %s contract', (action, factory, disposition) => {
   test.each([
     ['anonymous', {}, { headers: {} }, 401],
     ['invalid session', {}, { headers: { cookie: 'session=invalid-test-session' } }, 401],
@@ -165,11 +177,11 @@ describe('Student PDF view contract', () => {
     ['course service failure', { outage: 'course' }, {}, 503],
     ['permission service failure', { outage: 'permission' }, {}, 503],
     ['metadata database failure', { outage: 'database' }, {}, 500],
-  ] satisfies [string, TestOptions, Parameters<typeof viewRequest>[0], number][])(
+  ] satisfies [string, TestOptions, Parameters<typeof pdfRequest>[1], number][])(
     'rejects %s without reading bytes',
     async (_label, options, request, status) => {
-      const { app, readPdf } = setup(options)
-      const response = await app.handle(viewRequest(request))
+      const { app, readPdf } = setup(factory, options)
+      const response = await app.handle(pdfRequest(action, request))
       expect(response.status).toBe(status)
       expect(await response.json()).toEqual({ error: expect.any(String) })
       expect(response.headers.has('content-disposition')).toBe(false)
@@ -177,10 +189,22 @@ describe('Student PDF view contract', () => {
     },
   )
 
-  test('returns inline PDF bytes and uses only the database-owned storage key', async () => {
-    const { app, readPdf } = setup()
+  test('does not match a URL without the material ID', async () => {
+    const { app, readPdf } = setup(factory)
     const response = await app.handle(
-      viewRequest({
+      new Request(
+        `${origin}/03-content/api/courses/course-a/student/modules/module-a/materials/${action}`,
+        { headers: session },
+      ),
+    )
+    expect(response.status).toBe(404)
+    expect(readPdf).not.toHaveBeenCalled()
+  })
+
+  test('returns protected PDF bytes using only the authorized material key', async () => {
+    const { app, readPdf } = setup(factory)
+    const response = await app.handle(
+      pdfRequest(action, {
         headers: { ...session, 'x-stored-filename': 'client-filename.pdf' },
         query: '?storedFilename=client-filename.pdf&path=client-path',
       }),
@@ -188,21 +212,21 @@ describe('Student PDF view contract', () => {
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toBe('application/pdf')
     expect(response.headers.get('content-disposition')).toBe(
-      'inline; filename="material.pdf"; filename*=UTF-8\'\'Session%20notes.pdf',
+      `${disposition}; filename="material.pdf"; filename*=UTF-8''Session%20notes.pdf`,
     )
     expect(response.headers.get('x-content-type-options')).toBe('nosniff')
     expect(response.headers.get('cache-control')).toBe('private, no-store')
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(pdf)
     expect(readPdf).toHaveBeenCalledTimes(1)
-    expect(readPdf).toHaveBeenCalledWith(storedFilename)
+    expect(readPdf).toHaveBeenCalledWith(materialKey)
   })
 
   test('encodes hostile filenames without permitting header or path injection', async () => {
-    const { app } = setup({ filename: '../résumé\\\r\nX-Injected: "yes";*(\u202e.html' })
-    const response = await app.handle(viewRequest())
+    const { app } = setup(factory, { filename: '../résumé\\\r\nX-Injected: "yes";*(\u202e.html' })
+    const response = await app.handle(pdfRequest(action))
     expect(response.status).toBe(200)
     expect(response.headers.get('content-disposition')).toBe(
-      'inline; filename="material.pdf"; filename*=UTF-8\'\'.._r%C3%A9sum%C3%A9___X-Injected%3A%20%22yes%22%3B%2A%28_.html.pdf',
+      `${disposition}; filename="material.pdf"; filename*=UTF-8''.._r%C3%A9sum%C3%A9___X-Injected%3A%20%22yes%22%3B%2A%28_.html.pdf`,
     )
     expect(response.headers.has('x-injected')).toBe(false)
   })
@@ -213,12 +237,12 @@ describe('Student PDF view contract', () => {
   ] satisfies [string, TestOptions, number, string][])(
     'handles %s after authorization',
     async (_label, options, status, error) => {
-      const { app, readPdf } = setup(options)
-      const response = await app.handle(viewRequest())
+      const { app, readPdf } = setup(factory, options)
+      const response = await app.handle(pdfRequest(action))
       expect(response.status).toBe(status)
       expect(await response.json()).toEqual({ error })
       expect(readPdf).toHaveBeenCalledTimes(1)
-      expect(readPdf).toHaveBeenCalledWith(storedFilename)
+      expect(readPdf).toHaveBeenCalledWith(materialKey)
     },
   )
 })
