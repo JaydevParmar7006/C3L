@@ -52,6 +52,19 @@ export async function readStoredLearningMaterial(
     return null
   }
 
+   // Fail closed when the runtime cannot provide the required
+  // filesystem protections. Windows retrieval remains disabled
+  // until a secure Windows-compatible solution is verified.
+  if (
+    process.platform === 'win32' ||
+    !Number.isInteger(constants.O_NOFOLLOW) ||
+    constants.O_NOFOLLOW <= 0 ||
+    !Number.isInteger(constants.O_NONBLOCK) ||
+    constants.O_NONBLOCK <= 0
+  ) {
+    return null
+  }
+
   try {
     const trustedDirectory = await realpath(directory)
     const filePath = join(trustedDirectory, storedFilename)

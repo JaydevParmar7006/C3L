@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { constants } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,7 +20,14 @@ import {
   readStoredLearningMaterial,
 } from './material.storage'
 
-test('retrieves persisted metadata and exact stored file bytes', async () => {
+const supportsSecureReading =
+  process.platform !== 'win32' &&
+  Number.isInteger(constants.O_NOFOLLOW) &&
+  constants.O_NOFOLLOW > 0 &&
+  Number.isInteger(constants.O_NONBLOCK) &&
+  constants.O_NONBLOCK > 0
+
+test('persists material metadata and enforces platform-specific secure retrieval', async () => {
   const root = await mkdtemp(
     join(tmpdir(), 'c3l-download-integration-'),
   )
@@ -91,13 +99,31 @@ test('retrieves persisted metadata and exact stored file bytes', async () => {
       expect(metadata.mimeType).toBe(file.type)
       expect(metadata.size).toBe(file.size)
 
+      // Verify that the uploaded file still exists
+      // and contains the original bytes after reopening SQLite.
+      const storedFile = Bun.file(
+        join(uploadDirectory, metadata.storedFilename),
+      )
+
+      expect(await storedFile.exists()).toBe(true)
+
+      expect(
+        new Uint8Array(await storedFile.arrayBuffer()),
+      ).toEqual(original)
+
       const bytes = await readStoredLearningMaterial(
         metadata.storedFilename,
         uploadDirectory,
       )
 
-      expect(bytes).toEqual(original)
-      expect(bytes?.byteLength).toBe(metadata.size)
+      if (supportsSecureReading) {
+        expect(bytes).toEqual(original)
+        expect(bytes?.byteLength).toBe(metadata.size)
+      } else {
+        // Retrieval must remain disabled until the
+        // required filesystem protections are verified.
+        expect(bytes).toBeNull()
+      }
 
       expect(
         getLearningMaterialById(
